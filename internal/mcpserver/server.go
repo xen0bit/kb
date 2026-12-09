@@ -60,6 +60,11 @@ type Options struct {
 	Logger       *slog.Logger
 	MaxFileBytes int64  // upload limit; 0 means store.DefaultMaxFileBytes
 	Author       string // default author when neither the call nor the client names one
+	// CLIDB is the absolute database path, named in tool descriptions so an
+	// agent with a shell can run the kb CLI against the same kb. Set it only
+	// for stdio, where the client runs on this machine; over HTTP the client
+	// may be elsewhere and the path is none of its business.
+	CLIDB string
 }
 
 // NewServer builds an MCP server over a store. The store serializes writes
@@ -80,7 +85,7 @@ func NewServer(st *store.Store, opts Options) *mcp.Server {
 		Instructions: instructions,
 		Logger:       opts.Logger,
 	})
-	t := &tools{st: st, log: opts.Logger, maxFile: opts.MaxFileBytes, defAuthor: opts.Author}
+	t := &tools{st: st, log: opts.Logger, maxFile: opts.MaxFileBytes, defAuthor: opts.Author, cliDB: opts.CLIDB}
 	t.register(server)
 	t.registerResources(server)
 	return server

@@ -1,6 +1,7 @@
 package wikitext
 
 import (
+	"bytes"
 	"regexp"
 	"strings"
 	"unicode"
@@ -32,6 +33,11 @@ type Doc struct {
 	// almost always a title with a bare space: kb:Foo Bar instead of
 	// kb:Foo_Bar or <kb:Foo Bar>.
 	Malformed []string
+	// EscapedBackticks counts \` in a document that has no code at all:
+	// the mark of text whose backticks were escaped on the way in (as if
+	// for a shell or a JavaScript template), which shows them literally
+	// instead of as code. Zero when the document has any code.
+	EscapedBackticks int
 }
 
 var md = goldmark.New(goldmark.WithExtensions(extension.GFM, extension.Footnote))
@@ -83,11 +89,26 @@ func Analyze(doc string) (Doc, error) {
 		}
 	}
 	var words strings.Builder
+	var code []text.Segment // source ranges of code spans and blocks
+	hasCode := false
 	_ = ast.Walk(root, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
 			return ast.WalkContinue, nil
 		}
 		switch t := n.(type) {
+		case *ast.CodeSpan:
+			for ch := t.FirstChild(); ch != nil; ch = ch.NextSibling() {
+				if tx, ok := ch.(*ast.Text); ok {
+					code = append(code, tx.Segment)
+				}
+			}
+			hasCode = true
+		case *ast.FencedCodeBlock, *ast.CodeBlock:
+			lines := n.Lines()
+			for i := range lines.Len() {
+				code = append(code, lines.At(i))
+			}
+			hasCode = true
 		case *ast.Link:
 			addDest(string(t.Destination))
 		case *ast.Image:
@@ -106,8 +127,14 @@ func Analyze(doc string) (Doc, error) {
 		}
 		return ast.WalkContinue, nil
 	})
-	for _, m := range spacedDest.FindAllStringSubmatch(body, 20) {
-		d.Malformed = append(d.Malformed, m[1])
+	// Code is blanked out first: a code sample spelling out a link, or a
+	// backslash, is an example, not a mistake.
+	prose := maskSegments(src, code)
+	for _, m := range spacedDest.FindAllSubmatch(prose, 20) {
+		d.Malformed = append(d.Malformed, string(m[1]))
+	}
+	if !hasCode {
+		d.EscapedBackticks = bytes.Count(prose, []byte("\\`"))
 	}
 	d.Words = len(strings.FieldsFunc(words.String(), func(r rune) bool { return unicode.IsSpace(r) }))
 	if meta.Summary != "" {
@@ -117,6 +144,20 @@ func Analyze(doc string) (Doc, error) {
 		d.Lead = truncateRunes(d.Lead, 400) + "…"
 	}
 	return d, nil
+}
+
+// maskSegments returns a copy of src with every byte inside segs replaced
+// by a space, so positions and line breaks are kept.
+func maskSegments(src []byte, segs []text.Segment) []byte {
+	out := bytes.Clone(src)
+	for _, sg := range segs {
+		for i := sg.Start; i < sg.Stop && i < len(out); i++ {
+			if out[i] != '\n' {
+				out[i] = ' '
+			}
+		}
+	}
+	return out
 }
 
 func plainText(n ast.Node, src []byte) string {

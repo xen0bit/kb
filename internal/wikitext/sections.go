@@ -60,7 +60,10 @@ func heading(line string) (int, string, bool) {
 	return lvl, rest, true
 }
 
-// fence reports whether a line opens or closes a fenced code block.
+// fence reports whether a line opens or closes a fenced code block. As in
+// CommonMark, a backtick fence's info string cannot contain a backtick, so
+// a line such as "```go fmt.Println()```" is an inline code span, not a
+// fence that would hide every heading after it.
 func fence(line string) (string, bool) {
 	t := strings.TrimLeft(line, " ")
 	if len(line)-len(t) > 3 {
@@ -71,6 +74,9 @@ func fence(line string) (string, bool) {
 			n := 0
 			for n < len(t) && t[n] == f[0] {
 				n++
+			}
+			if f[0] == '`' && strings.Contains(t[n:], "`") {
+				return "", false
 			}
 			return t[:n], true
 		}

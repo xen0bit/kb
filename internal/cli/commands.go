@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -47,6 +48,11 @@ func runMCP(ctx context.Context, args []string) error {
 	opts := mcpserver.Options{Version: buildinfo.Version, Logger: logger, MaxFileBytes: *maxFile, Author: *who}
 	if *httpAddr != "" {
 		return mcpserver.ServeHTTP(ctx, *httpAddr, st, opts)
+	}
+	// Over stdio the client runs here, so tool descriptions can name the
+	// database for CLI commands such as kb file put.
+	if abs, err := filepath.Abs(st.Path()); err == nil {
+		opts.CLIDB = abs
 	}
 	return mcpserver.Serve(ctx, st, opts)
 }
@@ -645,6 +651,7 @@ func runFile(ctx context.Context, args []string) error {
 	out := c.fs.String("o", "", "write to `path` instead of stdout (get)")
 	who := c.fs.String("author", "", "author")
 	replace := c.fs.Bool("replace", false, "replace an existing file (put)")
+	page := c.fs.String("page", "", "also embed each file at the end of this existing `title` (put)")
 	pos, err := c.parse(args)
 	if err != nil {
 		return err
@@ -656,31 +663,72 @@ func runFile(ctx context.Context, args []string) error {
 	defer st.Close()
 	switch sub {
 	case "put", "add":
-		if len(pos) != 1 {
-			return usageErr("give one PATH")
+		if len(pos) == 0 {
+			return usageErr("give one or more PATHs")
 		}
-		data, err := os.ReadFile(pos[0])
-		if err != nil {
-			return err
+		if *name != "" && len(pos) > 1 {
+			return usageErr("-name names one file: give one PATH with it")
 		}
-		n := *name
-		if n == "" {
-			n = filepath.Base(pos[0])
-		}
-		var base int64
-		if *replace {
-			if f, _, err := st.GetFile(ctx, n, false, 0); err == nil {
-				base = f.Rev
+		target := ""
+		if *page != "" {
+			// Fail before uploading anything if there is nowhere to embed.
+			if target, err = st.EmbedTarget(ctx, *page); err != nil {
+				return err
 			}
 		}
-		r, err := st.PutFile(ctx, store.PutFileRequest{Name: n, Data: data, Description: *desc, Author: author(*who), BaseRev: base, MaxBytes: 1 << 40})
-		if err != nil {
-			return err
+		type putResult struct {
+			*store.PutFileResult
+			EmbeddedIn *store.EmbedResult `json:"embedded_in,omitempty"`
+		}
+		var results []putResult
+		for _, p := range pos {
+			data, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			n := *name
+			if n == "" {
+				n = filepath.Base(p)
+			}
+			var base int64
+			if *replace {
+				if f, _, err := st.GetFile(ctx, n, false, 0); err == nil {
+					base = f.Rev
+				}
+			}
+			r, err := st.PutFile(ctx, store.PutFileRequest{Name: n, Data: data, Description: *desc, Author: author(*who), BaseRev: base, MaxBytes: 1 << 40})
+			if err != nil {
+				if errors.Is(err, store.ErrExists) && !*replace {
+					return fmt.Errorf("%s: %w (from the CLI: pass -replace)", p, err)
+				}
+				return fmt.Errorf("%s: %w", p, err)
+			}
+			res := putResult{PutFileResult: r}
+			if target != "" {
+				if res.EmbeddedIn, err = st.EmbedFile(ctx, target, r.Name, author(*who)); err != nil {
+					return fmt.Errorf("uploaded %s (rev %d) but did not embed it: %w", r.Name, r.Rev, err)
+				}
+			}
+			results = append(results, res)
+			if c.json() {
+				continue
+			}
+			fmt.Printf("%s rev %d, %d bytes, %s\n", r.Name, r.Rev, r.Size, r.MIME)
+			switch e := res.EmbeddedIn; {
+			case e == nil:
+				fmt.Printf("  embed with: %s\n", r.Markdown)
+			case e.Added:
+				fmt.Printf("  embedded in %q rev %d: %s\n", e.Page, e.Rev, e.Markdown)
+			default:
+				fmt.Printf("  %q already embeds it\n", e.Page)
+			}
 		}
 		if c.json() {
-			return printJSON(r)
+			if len(results) == 1 {
+				return printJSON(results[0])
+			}
+			return printJSON(results)
 		}
-		fmt.Printf("%s rev %d, %d bytes, %s\n  embed with: %s\n", r.Name, r.Rev, r.Size, r.MIME, r.Markdown)
 	case "get", "cat":
 		if len(pos) != 1 {
 			return usageErr("give one NAME")

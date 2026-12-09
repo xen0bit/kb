@@ -370,6 +370,10 @@ func (s *Store) savePage(ctx context.Context, tx *sql.Tx, cur *Page, title, body
 	for _, m := range doc.Malformed {
 		res.Warnings = append(res.Warnings, fmt.Sprintf("(%s) is not a link: spaces in a destination must be underscores (kb:Foo_Bar) or the destination wrapped in <> (<kb:Foo Bar>)", m))
 	}
+	if doc.EscapedBackticks >= 2 {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("the text has %d escaped backticks (\\`) and no code: they show as literal backticks. "+
+			"If you meant `code` or ``` fences, send plain backticks: they need no escaping in a tool argument", doc.EscapedBackticks))
+	}
 	return res, nil
 }
 

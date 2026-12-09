@@ -300,3 +300,55 @@ func (s *Store) DeleteFile(ctx context.Context, name, comment, author string) er
 		return s.record(ctx, tx, "file.delete", n, id, 0, -int(size), author, comment)
 	})
 }
+
+// EmbedTarget resolves the page a file is about to be embedded in, following
+// a redirect or alias, so a caller can fail before uploading anything.
+func (s *Store) EmbedTarget(ctx context.Context, page string) (string, error) {
+	p, err := s.GetPage(ctx, page, GetOptions{FollowRedirect: true})
+	if IsNotFound(err) {
+		return "", fmt.Errorf("%w: page %q to embed the file in does not exist: create it first, or upload without a page and embed the markdown yourself", ErrNotFound, page)
+	}
+	if err != nil {
+		return "", err
+	}
+	return p.Title, nil
+}
+
+// EmbedResult reports EmbedFile.
+type EmbedResult struct {
+	Page     string `json:"page"`
+	Rev      int64  `json:"rev"`
+	Added    bool   `json:"added"` // false when the page already embedded or linked the file
+	Markdown string `json:"markdown"`
+}
+
+// EmbedFile appends a file's embed markdown to the end of a page as a new
+// revision, unless the page already embeds or links the file.
+func (s *Store) EmbedFile(ctx context.Context, page, file, author string) (*EmbedResult, error) {
+	title, err := s.EmbedTarget(ctx, page)
+	if err != nil {
+		return nil, err
+	}
+	f, _, err := s.GetFile(ctx, file, false, 0)
+	if err != nil {
+		return nil, err
+	}
+	p, err := s.GetPage(ctx, title, GetOptions{Body: true})
+	if err != nil {
+		return nil, err
+	}
+	res := &EmbedResult{Page: p.Title, Rev: p.Rev, Markdown: EmbedMarkdown(f.Name, f.MIME, f.Description)}
+	if doc, err := wikitext.Analyze(p.Body); err == nil {
+		for _, used := range doc.Files {
+			if wikitext.FileKey(used) == f.Key {
+				return res, nil
+			}
+		}
+	}
+	r, err := s.EditPage(ctx, EditRequest{Title: p.Title, BaseRev: p.Rev, Append: res.Markdown, Comment: "embed " + f.Name, Author: author})
+	if err != nil {
+		return nil, err
+	}
+	res.Rev, res.Added = r.Rev, true
+	return res, nil
+}
