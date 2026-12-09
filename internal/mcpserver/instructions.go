@@ -13,7 +13,8 @@ If a kb tool confuses you, fails unexpectedly or is missing something you need, 
 // clients never show a model the server instructions.
 const conventions = `Writing pages:
 - Link pages with standard markdown: [label](kb:Page_Title) or [label](kb:Page_Title#Section). Use underscores for spaces, or wrap the destination in angle brackets: [label](<kb:Page Title>). Parentheses work as written: [Mercury](kb:Mercury_(planet)). Titles are case-insensitive except for display; the first letter is capitalized.
-- Embed files with ![alt](kb-file:Name.png); link a non-image as [label](kb-file:Name.pdf). Upload with upload_file (base64).
+- Embed files with ![alt](kb-file:Name.png); link a non-image as [label](kb-file:Name.pdf). Upload with upload_file (text files as they are, binary as base64; page=Title also embeds it). With a shell on the kb's machine, kb file put PATH... -page TITLE uploads from disk and embeds in one step.
+- Code is ordinary markdown: write ` + "`inline code`" + ` and ` + "```" + ` fences exactly as they should appear. Backticks need no escaping in a tool argument; \` + "`" + ` shows a literal backtick. From a shell, pass page text to kb put with -f FILE or a quoted heredoc (<<'EOF'), never inside double quotes, or the shell runs what is between backticks.
 - Optional YAML frontmatter at the top holds metadata:
   ---
   categories: [Physicists, Nobel laureates]

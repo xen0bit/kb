@@ -32,7 +32,8 @@ Serve:
 
 Pages:
   kb get TITLE [-rev N] [-section S] [-outline]
-  kb put TITLE [-f FILE] [-m COMMENT] [-create]   text from FILE or stdin
+  kb put TITLE [-f FILE] [-m COMMENT] [-create]   text from FILE or stdin; from a shell use
+                                    -f FILE or a quoted heredoc (<<'EOF') so backticks and $ survive
   kb edit TITLE                     edit in $EDITOR
   kb mv FROM TO [-no-redirect] [-no-rewrite]
   kb rm TITLE                       soft delete (kb restore TITLE undoes it)
@@ -45,7 +46,8 @@ Pages:
   kb recent [-since 24h]
 
 Files, work, notes:
-  kb file put PATH [-name N] [-desc D] | get NAME [-o PATH] | ls | rm NAME
+  kb file put PATH... [-page TITLE] [-name N] [-desc D] [-replace]   -page embeds them too
+  kb file get NAME [-o PATH] | ls | rm NAME
   kb task ls [-all] | add TITLE [-p N] [-parent ID] | done ID | claim
   kb note add [-topic T] TEXT | ls [-topic T] [-q QUERY]
 

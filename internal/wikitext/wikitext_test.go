@@ -239,3 +239,47 @@ func TestUnifiedDiff(t *testing.T) {
 		t.Error("identical docs diff")
 	}
 }
+
+// Backticks are where agents' pages most often go wrong; every rule that
+// reads code has to agree with what CommonMark (and the viewer) render.
+func TestBackticks(t *testing.T) {
+	doc := "# Tools\n\n```go fmt.Println(\"inline\")```\n\n## Install\n\n" +
+		"````markdown\n```bash\n# inside a nested fence\n```\n````\n\n" +
+		"~~~ uses `backticks` in its info string\n# inside a tilde fence\n~~~\n\n## Usage\n\nRun `kb put`.\n"
+	var paths []string
+	for _, s := range Outline(doc) {
+		paths = append(paths, s.Path)
+	}
+	if got := strings.Join(paths, "|"); got != "|Tools|Tools/Install|Tools/Usage" {
+		t.Errorf("outline = %q", got)
+	}
+
+	// A link spelled out in code is an example, not a malformed link.
+	d, err := Analyze("Write `[x](kb:Page Title)` or\n\n```\n[y](kb:Other Page)\n```\n\nbut not [z](kb:Bad Link).\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Malformed) != 1 || d.Malformed[0] != "kb:Bad Link" {
+		t.Errorf("malformed = %q", d.Malformed)
+	}
+
+	// Escaped backticks with no code at all: almost always over-escaping.
+	for _, c := range []struct {
+		doc  string
+		want int
+	}{
+		{"Use \\`kb get\\` to read.", 2},
+		{"Use `kb get`; a literal backtick is \\`.", 0},
+		{"```\necho \\`date\\`\n```\n", 0},
+	} {
+		d, _ := Analyze(c.doc)
+		if d.EscapedBackticks != c.want {
+			t.Errorf("EscapedBackticks(%q) = %d, want %d", c.doc, d.EscapedBackticks, c.want)
+		}
+	}
+
+	_, err = ApplyEdits("Run `kb put` now.", []Edit{{OldText: "Run \\`kb put\\`", NewText: "x"}})
+	if err == nil || !strings.Contains(err.Error(), "backticks need no escaping") {
+		t.Errorf("escaped old_text error = %v", err)
+	}
+}

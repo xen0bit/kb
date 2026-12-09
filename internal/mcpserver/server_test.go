@@ -28,8 +28,14 @@ func newStore(t *testing.T) *store.Store {
 
 func connect(t *testing.T, st *store.Store) *mcp.ClientSession {
 	t.Helper()
+	return connectOpts(t, st, Options{})
+}
+
+func connectOpts(t *testing.T, st *store.Store, opts Options) *mcp.ClientSession {
+	t.Helper()
 	ctx := context.Background()
-	server := NewServer(st, Options{Version: "test", Logger: slog.New(slog.DiscardHandler)})
+	opts.Version, opts.Logger = "test", slog.New(slog.DiscardHandler)
+	server := NewServer(st, opts)
 	ct, stt := mcp.NewInMemoryTransports()
 	ss, err := server.Connect(ctx, stt, nil)
 	if err != nil {
@@ -372,5 +378,43 @@ func TestExerciseFindings(t *testing.T) {
 	mv := decode(t, call(t, cs, "move_page", map[string]any{"from": "Mercury (planet)", "to": "Mercury"}, false))
 	if mv["links_rewritten"].(float64) != 1 {
 		t.Errorf("move %v", mv)
+	}
+}
+
+func TestUploadEmbedsInPage(t *testing.T) {
+	cs := connect(t, newStore(t))
+	call(t, cs, "create_page", map[string]any{"title": "Earth", "body": "The third planet."}, false)
+	out := call(t, cs, "upload_file", map[string]any{"name": "Orbit.svg", "text": `<svg xmlns="http://www.w3.org/2000/svg"/>`, "page": "earth", "description": "Earth's orbit."}, false)
+	if e, _ := decode(t, out)["embedded_in"].(map[string]any); e["added"] != true || e["page"] != "Earth" {
+		t.Errorf("upload with page: %s", out)
+	}
+	if body := call(t, cs, "read_page", map[string]any{"title": "Earth"}, false); !strings.Contains(body, "![Earth's orbit](kb-file:Orbit.svg)") {
+		t.Errorf("page does not embed the file:\n%s", body)
+	}
+	// Nothing is stored when the page is missing.
+	call(t, cs, "upload_file", map[string]any{"name": "Lost.svg", "text": "<svg/>", "page": "Nowhere"}, true)
+	call(t, cs, "get_file", map[string]any{"name": "Lost.svg"}, true)
+
+	out = call(t, cs, "create_page", map[string]any{"title": "Esc", "body": "Run \\`kb get\\` first."}, false)
+	if !strings.Contains(out, "escaped backticks") {
+		t.Errorf("no warning for escaped backticks: %s", out)
+	}
+}
+
+func TestCLIFileHint(t *testing.T) {
+	for _, c := range []struct{ db, want string }{
+		{"", "add -db with the server's database path"},
+		{"/var/lib/kb/kb.db", "-db /var/lib/kb/kb.db`"},
+		{"/home/a b/kb's.db", `-db '/home/a b/kb'\''s.db'` + "`"},
+	} {
+		tl, err := connectOpts(t, newStore(t), Options{CLIDB: c.db}).ListTools(context.Background(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tool := range tl.Tools {
+			if tool.Name == "upload_file" && !strings.Contains(tool.Description, c.want) {
+				t.Errorf("cliDB %q: description lacks %q:\n%s", c.db, c.want, tool.Description)
+			}
+		}
 	}
 }

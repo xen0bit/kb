@@ -17,6 +17,7 @@ type tools struct {
 	log       *slog.Logger
 	maxFile   int64
 	defAuthor string
+	cliDB     string // the database path to name in CLI hints; empty when the client may not share this machine
 }
 
 // author picks who a write is attributed to: the call's author argument,
@@ -249,6 +250,7 @@ type uploadArgs struct {
 	MIME        string `json:"mime,omitempty" jsonschema:"content type; detected from the name and contents when omitted"`
 	Description string `json:"description,omitempty" jsonschema:"what the file shows or contains: caption, source, licence"`
 	BaseRev     int64  `json:"base_rev,omitempty" jsonschema:"required to replace an existing file: its current rev"`
+	Page        string `json:"page,omitempty" jsonschema:"also embed the file at the end of this existing page, as a new revision (skipped if the page already embeds it)"`
 	writeMeta
 }
 

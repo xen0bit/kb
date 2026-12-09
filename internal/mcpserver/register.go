@@ -586,10 +586,29 @@ func (t *tools) registerWrite(s *mcp.Server) {
 
 // --- files -------------------------------------------------------------------
 
+// cliFileHint tells an agent with a shell that the CLI uploads straight
+// from disk, which is far cheaper than base64 through a tool argument.
+func (t *tools) cliFileHint() string {
+	if t.cliDB != "" {
+		return "A file already on disk is easier with the kb CLI, which this server's machine has: `kb file put PATH... -page TITLE -db " + shellQuote(t.cliDB) +
+			"` uploads one or more files and embeds them in the page in one step, with no base64 (-desc sets a description, -replace replaces an existing file)."
+	}
+	return "If you can run commands on the machine that holds this kb's database, a file already on disk is easier with the kb CLI: `kb file put PATH... -page TITLE` " +
+		"uploads one or more files and embeds them in the page in one step, with no base64 (add -db with the server's database path if it is not the default)."
+}
+
+// shellQuote quotes s for a POSIX shell when it needs it.
+func shellQuote(s string) string {
+	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._-+:@%,=") == "" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
 func (t *tools) registerFiles(s *mcp.Server) {
 	addTool(s, t, &mcp.Tool{
 		Name:        "upload_file",
-		Description: "Upload an image or other file. Names follow title rules: underscores and spaces are the same, so Inner_planet_orbits.svg is stored as \"Inner planet orbits.svg\" and either spelling reaches it. Text formats such as SVG, CSV or JSON go in text as they are, e.g. {\"name\":\"Orbits.svg\",\"text\":\"<svg xmlns=...>...</svg>\"}; binary files go in data_base64. Embed it in a page with the returned markdown: ![alt](kb-file:Name.png) for images, [label](kb-file:Name.pdf) otherwise. Identical bytes are stored once. Replacing an existing file needs its base_rev; old versions are kept.",
+		Description: "Upload an image or other file. Names follow title rules: underscores and spaces are the same, so Inner_planet_orbits.svg is stored as \"Inner planet orbits.svg\" and either spelling reaches it. Text formats such as SVG, CSV or JSON go in text as they are, e.g. {\"name\":\"Orbits.svg\",\"text\":\"<svg xmlns=...>...</svg>\"}; binary files go in data_base64. Pass page to also embed it at the end of that page; otherwise embed it yourself with the returned markdown: ![alt](kb-file:Name.png) for images, [label](kb-file:Name.pdf) otherwise. Identical bytes are stored once. Replacing an existing file needs its base_rev; old versions are kept. " + t.cliFileHint(),
 		Annotations: writes("Upload file", false),
 	}, func(ctx context.Context, req *mcp.CallToolRequest, a uploadArgs) ([]mcp.Content, error) {
 		var data []byte
@@ -610,12 +629,29 @@ func (t *tools) registerFiles(s *mcp.Server) {
 		if a.MIME != "" {
 			mt = a.MIME
 		}
+		if a.Page != "" {
+			// Fail before storing anything if there is nowhere to embed it.
+			if _, err := t.st.EmbedTarget(ctx, a.Page); err != nil {
+				return nil, err
+			}
+		}
+		who := t.author(req, a.Author)
 		r, err := t.st.PutFile(ctx, store.PutFileRequest{Name: a.Name, MIME: mt, Data: data, Description: a.Description,
-			Comment: a.Comment, Author: t.author(req, a.Author), BaseRev: a.BaseRev, MaxBytes: t.maxFile})
+			Comment: a.Comment, Author: who, BaseRev: a.BaseRev, MaxBytes: t.maxFile})
 		if err != nil {
 			return nil, err
 		}
-		return jsonText(r), nil
+		if a.Page == "" {
+			return jsonText(r), nil
+		}
+		e, err := t.st.EmbedFile(ctx, a.Page, r.Name, who)
+		if err != nil {
+			return nil, fmt.Errorf("uploaded %s (rev %d) but did not embed it: %w", r.Name, r.Rev, err)
+		}
+		return jsonText(struct {
+			*store.PutFileResult
+			EmbeddedIn *store.EmbedResult `json:"embedded_in"`
+		}{r, e}), nil
 	})
 
 	addTool(s, t, &mcp.Tool{

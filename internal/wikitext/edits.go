@@ -38,6 +38,9 @@ func ApplyEdits(doc string, edits []Edit) (string, error) {
 
 // nearMiss helps an agent fix an edit that failed on whitespace or case.
 func nearMiss(doc, old string) string {
+	if strings.Contains(old, "\\`") && strings.Contains(doc, strings.ReplaceAll(old, "\\`", "`")) {
+		return " (it does occur with plain backticks where you wrote \\`: backticks need no escaping, send them as they are in old_text and new_text)"
+	}
 	norm := func(s string) string { return strings.Join(strings.Fields(strings.ToLower(s)), " ") }
 	if strings.Contains(norm(doc), norm(old)) {
 		return " (it does occur if whitespace and case are ignored: re-read the page and copy the text exactly)"
